@@ -125,12 +125,12 @@
           <div id="scanMsg">Reading card…</div>
           <div class="bar" id="scanBar"><i></i></div>
           <div class="acts">
-            <button type="button" class="linkbtn" id="btnRotate">↻ Rotate &amp; re-read</button>
+            <button type="button" class="linkbtn" id="btnRetryAI">🔄 Read again</button>
             <button type="button" class="linkbtn" id="btnRemovePhoto">✕ Remove photo</button>
           </div>
         </div>
       </div>
-      <details class="raw" id="scanRaw" hidden><summary>Show text read from card</summary><pre id="scanText"></pre></details>
+      <details class="raw" id="scanRaw" hidden><summary>More details from card</summary><pre id="scanText"></pre></details>
     </div>
 
     <form id="leadForm" autocomplete="off" novalidate>
@@ -233,10 +233,10 @@
       <p class="hint" id="testOut"></p>
     </div>
     <div class="card">
-      <h2>Business card scanner</h2>
-      <div class="kv" id="ocrInfo">Checking…</div>
-      <button class="btn sec" id="btnOcrPrep" style="margin-top:10px">Prepare scanner for offline use</button>
-      <p class="hint">Downloads about 7 MB once, so cards can be read with no internet. This happens automatically the first time the app is online.</p>
+      <h2>AI business card reading</h2>
+      <div class="kv">Cards are read by Gemini AI in your Google Sheet script.<br>
+      <b>Online:</b> the form fills in a few seconds after the photo.<br>
+      <b>Offline:</b> the photo is saved; the AI fills the details into the sheet when the phone syncs.</div>
     </div>
     <div class="card">
       <h2>Phone storage</h2>
@@ -267,9 +267,9 @@ const FIELDS = [
   ['name','Name'],['company','Company'],['designation','Designation'],['phone','Mobile'],['email','Email'],
   ['city','City'],['industry','Industry'],['products','Products of Interest'],['priority','Priority'],
   ['followUp','Follow-up'],['notes','Notes'],['device','Device ID'],
-  ['cardText','Card Text (scanned)'],['cardPhoto','Card Photo']
+  ['cardText','Card Extras (AI)'],['cardPhoto','Card Photo'],['aiStatus','AI Status']
 ];
-const SYNC_EVERY_MS = 20000, BATCH = 10;
+const SYNC_EVERY_MS = 20000, BATCH = 5;
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -331,15 +331,21 @@ $('#leadForm').addEventListener('submit', async e => {
     email: v('email'), city: v('city'), industry: chipVals('industry').join(''),
     products: chipVals('products').join('; '), priority: chipVals('priority').join(''),
     followUp: chipVals('followUp').join('; '), notes: v('notes'), device: settings.device,
-    cardText: scan.text || '', cardPhoto: '', hasPhoto: false, synced: false
+    cardText: scan.extras || '', cardPhoto: '', hasPhoto: false, synced: false,
+    needAI: !!scan.photo && !scan.aiDone,
+    aiStatus: scan.photo ? (scan.aiDone ? 'AI filled on phone' : 'AI pending') : ''
   };
-  if (!rec.name){ toast('Enter the name'); f.elements.name.focus(); return; }
-  if (!rec.company){ toast('Enter the company'); f.elements.company.focus(); return; }
-  if (!rec.phone && !rec.email){ toast('Enter mobile or email'); f.elements.phone.focus(); return; }
-  if (rec.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rec.email)){ toast('Email looks wrong'); f.elements.email.focus(); return; }
+  if (scan.busy){ toast('Wait — AI is still reading the card'); return; }
+  const cardOnly = !!scan.photo;   // with a card photo, typing is optional — AI fills it during sync
+  if (!cardOnly){
+    if (!rec.name){ toast('Enter the name (or scan the card)'); f.elements.name.focus(); return; }
+    if (!rec.company){ toast('Enter the company'); f.elements.company.focus(); return; }
+    if (!rec.phone && !rec.email){ toast('Enter mobile or email'); f.elements.phone.focus(); return; }
+  }
+  if (!cardOnly && rec.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rec.email)){ toast('Email looks wrong'); f.elements.email.focus(); return; }
   const digits = rec.phone.replace(/\D/g,'');
-  if (rec.phone && digits.length < 8){ toast('Mobile number looks too short'); f.elements.phone.focus(); return; }
-  const dup = leads.find(l => (digits && l.phone.replace(/\D/g,'').slice(-10) === digits.slice(-10)) ||
+  if (!cardOnly && rec.phone && digits.length < 8){ toast('Mobile number looks too short'); f.elements.phone.focus(); return; }
+  const dup = leads.find(l => (digits.length >= 8 && l.phone.replace(/\D/g,'').slice(-10) === digits.slice(-10)) ||
                              (rec.email && l.email.toLowerCase() === rec.email.toLowerCase()));
   if (dup && !confirm(`${dup.name} (${dup.company}) with this number/email was already saved at ${dup.capturedAt}.\n\nSave again anyway?`)) return;
 
@@ -352,7 +358,7 @@ $('#leadForm').addEventListener('submit', async e => {
   f.reset(); document.querySelectorAll('#leadForm .chip.sel').forEach(c=>c.classList.remove('sel'));
   clearScan();
   window.scrollTo({top:0, behavior:'smooth'});
-  toast(navigator.onLine && settings.scriptUrl ? '✓ Saved — syncing…' : '✓ Saved on phone — will sync when online');
+  toast(rec.needAI ? '✓ Card saved — AI will fill details when synced' : navigator.onLine && settings.scriptUrl ? '✓ Saved — syncing…' : '✓ Saved on phone — will sync when online');
   renderHeader();
   sync(false);
 });
@@ -371,11 +377,11 @@ async function sync(manual){
   try {
     for (let i = 0; i < pending.length; i += BATCH){
       const batch = pending.slice(i, i + BATCH);
-      const ctrl = new AbortController(); const to = setTimeout(() => ctrl.abort(), 30000);
+      const ctrl = new AbortController(); const to = setTimeout(() => ctrl.abort(), 180000); // AI reading can take a while
       // text/plain body = "simple" request, so no CORS preflight to Apps Script
       const records = [];
       for (const l of batch){
-        const r = toRow(l);
+        const r = toRow(l); r.needAI = !!l.needAI;
         if (l.hasPhoto){ try { const b = await photoDB.get(l.id); if (b) r.photoData = await blobToB64(b); } catch {} }
         records.push(r);
       }
@@ -383,8 +389,16 @@ async function sync(manual){
       clearTimeout(to);
       const data = await res.json();
       if (!data.ok) throw new Error(data.error || 'Sheet rejected the data');
-      const ok = new Set(data.synced || []), links = data.photos || {};
-      leads.forEach(l => { if (ok.has(l.id)) { l.synced = true; l.syncedAt = stamp(); if (links[l.id]) l.cardPhoto = links[l.id]; done++; } });
+      const ok = new Set(data.synced || []), links = data.photos || {}, filled = data.filled || {};
+      leads.forEach(l => {
+        if (!ok.has(l.id)) return;
+        l.synced = true; l.syncedAt = stamp(); done++;
+        if (links[l.id]) l.cardPhoto = links[l.id];
+        const fx = filled[l.id];
+        if (fx){ ['name','company','designation','phone','email','city','industry','cardText'].forEach(k => { if (!l[k] && fx[k]) l[k] = fx[k]; }); }
+        if (data.aiStatus && data.aiStatus[l.id]) l.aiStatus = data.aiStatus[l.id];
+        l.needAI = false;
+      });
       saveLeads();
     }
     lastSyncAt = stamp(); localStorage.setItem('expo_last_sync', lastSyncAt); lastError = '';
@@ -415,7 +429,7 @@ function renderList(){
   $('#list').innerHTML = rows.map(l => `
     <div class="lead">
       <div class="top">
-        <div class="who"><div class="nm">${esc(l.name)}</div><div class="co">${esc(l.company)}${l.city ? ' · ' + esc(l.city) : ''}</div></div>
+        <div class="who"><div class="nm">${l.name ? esc(l.name) : '📇 Business card'}</div><div class="co">${l.company ? esc(l.company) : (l.synced ? esc(l.aiStatus || '') : 'Details will be read by AI on sync')}${l.city ? ' · ' + esc(l.city) : ''}</div></div>
         ${l.priority ? `<span class="badge b-${l.priority.toLowerCase()}">${esc(l.priority)}</span>` : ''}
         <span class="badge ${l.synced ? 'b-ok' : 'b-pend'}">${l.synced ? '✓ Synced' : '⏳ Pending'}</span>
       </div>
@@ -427,6 +441,8 @@ function renderList(){
         ${l.products ? `<div><b>Products:</b> ${esc(l.products)}</div>` : ''}
         ${l.followUp ? `<div><b>Follow-up:</b> ${esc(l.followUp)}</div>` : ''}
         ${l.notes ? `<div><b>Notes:</b> ${esc(l.notes)}</div>` : ''}
+        ${l.cardText ? `<div><b>From card:</b> ${esc(l.cardText)}</div>` : ''}
+        ${l.aiStatus ? `<div><b>AI:</b> ${esc(l.aiStatus)}</div>` : ''}
         <div><b>Event:</b> ${esc(l.event || '—')} · <b>By:</b> ${esc(l.capturedBy || '—')}</div>
         ${l.hasPhoto ? `<div class="ph" data-id="${esc(l.id)}"></div>` : ''}
       </div>
@@ -468,14 +484,7 @@ function renderSettings(){
   let kb = 0; try { kb = Math.round((localStorage.getItem(LS_LEADS) || '').length / 1024); } catch {}
   const pend = leads.filter(l => !l.synced).length;
   $('#storeInfo').innerHTML = `Leads on this phone: <b>${leads.length}</b> (${pend} not synced) · ${kb} KB used<br>Card photos: <b>${leads.filter(l=>l.hasPhoto).length}</b> · Device ID: <b>${esc(settings.device)}</b>`;
-  $('#ocrInfo').innerHTML = localStorage.getItem('expo_ocr_ready') ? '✅ Ready — works offline on this phone' : '⏳ Not downloaded yet — open the app once with internet';
 }
-$('#btnOcrPrep').addEventListener('click', async () => {
-  if (!navigator.onLine && !localStorage.getItem('expo_ocr_ready')){ toast('Needs internet for the one-time download'); return; }
-  $('#ocrInfo').textContent = 'Downloading scanner…';
-  try { await getOcr(); toast('✓ Card scanner ready for offline use'); } catch(err){ toast('Download failed — try again with better internet'); }
-  renderSettings();
-});
 $('#btnSaveSet').addEventListener('click', () => {
   settings.event = $('#setEvent').value.trim(); settings.capturedBy = $('#setBy').value.trim();
   settings.scriptUrl = $('#setUrl').value.trim(); settings.syncKey = $('#setKey').value.trim();
@@ -518,211 +527,87 @@ const photoDB = (() => {
 })();
 const blobToB64 = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(b); });
 
-// ---------- OCR engine (Tesseract, runs on the phone) ----------
-let ocrInit = null, ocrProgress = null;
-function loadScript(src){ return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('load ' + src)); document.head.appendChild(s); }); }
-function getOcr(){
-  if (ocrInit) return ocrInit;
-  ocrInit = (async () => {
-    if (!window.Tesseract) await loadScript('ocr/tesseract.min.js');
-    const base = new URL('ocr/', location.href).href;
-    const w = await Tesseract.createWorker('eng', 1, {
-      workerPath: base + 'worker.min.js', corePath: base, langPath: base, workerBlobURL: false,
-      logger: m => { if (ocrProgress) ocrProgress(m); }
-    });
-    await w.setParameters({ preserve_interword_spaces: '1' });
-    localStorage.setItem('expo_ocr_ready', '1');
-    return w;
-  })();
-  ocrInit.catch(() => { ocrInit = null; });
-  return ocrInit;
-}
-
-// Resize / rotate the photo; returns a colour JPEG to keep + a high-contrast canvas for OCR
-async function prepImage(file, rot){
+// ---------- Card photo: resize to a sharp, small JPEG ----------
+async function prepPhoto(file){
   const bmp = await createImageBitmap(file);
-  const sc = Math.min(1, 1800 / Math.max(bmp.width, bmp.height));
-  const w = Math.round(bmp.width * sc), h = Math.round(bmp.height * sc), swap = rot % 180 !== 0;
-  const c = document.createElement('canvas'); c.width = swap ? h : w; c.height = swap ? w : h;
-  const x = c.getContext('2d', { willReadFrequently: true });
-  x.translate(c.width / 2, c.height / 2); x.rotate(rot * Math.PI / 180); x.drawImage(bmp, -w / 2, -h / 2, w, h);
-  x.setTransform(1, 0, 0, 1, 0, 0); if (bmp.close) bmp.close();
-  // photo to keep: max 1100px JPEG (~80–150 KB)
-  const ps = Math.min(1, 1100 / Math.max(c.width, c.height));
-  const pc = document.createElement('canvas'); pc.width = Math.round(c.width * ps); pc.height = Math.round(c.height * ps);
-  pc.getContext('2d').drawImage(c, 0, 0, pc.width, pc.height);
-  const photo = await new Promise(r => pc.toBlob(r, 'image/jpeg', 0.65));
-  // greyscale + contrast stretch for better OCR
-  const d = x.getImageData(0, 0, c.width, c.height), p = d.data, hist = new Uint32Array(256), n = p.length / 4;
-  for (let i = 0; i < p.length; i += 4){ const g = (p[i] * 0.299 + p[i+1] * 0.587 + p[i+2] * 0.114) | 0; p[i] = g; hist[g]++; }
-  let lo = 0, hi = 255, acc = 0;
-  for (; lo < 255; lo++){ acc += hist[lo]; if (acc > n * 0.02) break; }
-  acc = 0; for (; hi > 0; hi--){ acc += hist[hi]; if (acc > n * 0.02) break; }
-  const span = Math.max(1, hi - lo);
-  for (let i = 0; i < p.length; i += 4){ let g = (p[i] - lo) * 255 / span; g = g < 0 ? 0 : g > 255 ? 255 : g; p[i] = p[i+1] = p[i+2] = g; }
-  x.putImageData(d, 0, 0);
-  return { canvas: c, photo };
+  const sc = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * sc); c.height = Math.round(bmp.height * sc);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); if (bmp.close) bmp.close();
+  return await new Promise(r => c.toBlob(r, 'image/jpeg', 0.8));   // ~150–300 KB
 }
 
-// ---------- Business card text → fields ----------
-const CITIES = ['Navi Mumbai','Mumbai','Thane','Pune','Pimpri','Chinchwad','New Delhi','Delhi','Greater Noida','Noida','Gurugram','Gurgaon','Faridabad','Ghaziabad','Manesar','Neemrana','Bengaluru','Bangalore','Hosur','Mysuru','Mysore','Mangalore','Hubli','Belgaum','Belagavi','Chennai','Sriperumbudur','Coimbatore','Madurai','Trichy','Tiruchirappalli','Tirupur','Salem','Erode','Hyderabad','Secunderabad','Visakhapatnam','Vizag','Vijayawada','Sri City','Kolkata','Howrah','Durgapur','Ahmedabad','Gandhinagar','Sanand','Vadodara','Baroda','Halol','Surat','Rajkot','Vapi','Ankleshwar','Bharuch','Dahej','Silvassa','Daman','Jaipur','Jodhpur','Udaipur','Lucknow','Kanpur','Noida','Indore','Pithampur','Bhopal','Nagpur','Nashik','Aurangabad','Chhatrapati Sambhajinagar','Kolhapur','Chakan','Ranjangaon','Chandigarh','Mohali','Panchkula','Ludhiana','Baddi','Dehradun','Haridwar','Rudrapur','Kochi','Cochin','Thiruvananthapuram','Trivandrum','Kozhikode','Calicut','Bhubaneswar','Guwahati','Patna','Ranchi','Jamshedpur','Raipur','Goa','Panaji','Puducherry','Pondicherry','Agra','Varanasi','Jammu','Ambala','Panipat','Sonipat','Bahadurgarh'];
-const COMPANY_RE = /\b(pvt|private|ltd|limited|llp|inc|corp|corporation|company|co\.|industries|industry|technologies|technology|tech|solutions|systems|engineering|engineers|enterprises|enterprise|pharma|pharmaceuticals|laboratories|labs|group|international|automation|controls|instruments|infra|infrastructure|projects|services|consultants|consulting|trading|traders|electricals|electronics|hvac|aircon|cooling|datacenters?|logistics|biotech|healthcare|lifesciences|associates|agencies)\b/i;
-const DESIG_RE = /\b(manager|mgr|engineer|director|head|officer|executive|exec|ceo|cto|cfo|coo|md|founder|co-founder|proprietor|partner|president|vice|vp|avp|lead|consultant|owner|gm|agm|dgm|sr|senior|jr|junior|specialist|analyst|supervisor|in-?charge|incharge|purchase|procurement|sales|marketing|technical|maintenance|project|operations|admin|architect|designer|chairman|associate|assistant|trainee|qa|qc|quality|plant|business development|bd|key account|regional|zonal|area|country|application|service|commercial)\b/i;
-const ADDR_RE = /\b(road|rd|street|st|nagar|floor|flr|plot|sector|sec|phase|building|bldg|near|opp|opposite|marg|lane|area|midc|gidc|estate|park|tower|complex|india|pin|pincode|cross|main|layout|colony|society|chowk|highway|wing|block|village|dist|district|taluka|tal|house|apartment|premises|chambers|plaza|bhavan|bhawan|office|unit|shop|gala|industrial|state|maharashtra|gujarat|karnataka|tamil nadu|telangana|haryana|kerala|rajasthan|punjab|uttar pradesh|west bengal|madhya pradesh)\b/i;
-const FREE_MAIL = /^(gmail|yahoo|hotmail|outlook|rediffmail|rediff|ymail|live|icloud|aol|protonmail|zoho)$/i;
-const titleCase = s => s.toLowerCase().replace(/\b([a-z])/g, m => m.toUpperCase());
-const squash = s => s.toLowerCase().replace(/[^a-z]/g, '');
-
-function parseCard(raw){
-  const out = {}, extra = [];
-  const text = raw.replace(/[|¦©®™«»“”‘’`~^_]/g, ' ').replace(/\s*@\s*/g, '@').replace(/[ \t]+/g, ' ');
-  const lines = text.split(/\n+/).map(s => s.trim()).filter(s => s.replace(/[^A-Za-z0-9]/g, '').length >= 2);
-
-  // email
-  const em = text.match(/[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/i);
-  if (em) out.email = em[0].toLowerCase().replace(/[.,;:]+$/, '');
-  // website
-  const web = text.match(/\b(?:https?:\/\/)?(?:www\.)[a-z0-9-]+(?:\.[a-z0-9-]+)+/i) ||
-              text.replace(/\S+@\S+/g, ' ').match(/\b[a-z0-9-]{3,}\.(?:com|in|co\.in|net|org|io|biz)\b/i);
-  if (web) extra.push('Web: ' + web[0].toLowerCase());
-  const domSrc = (out.email && out.email.split('@')[1]) || (web && web[0].toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, ''));
-  let domBase = domSrc ? domSrc.split('.')[0] : '';
-  if (FREE_MAIL.test(domBase)) domBase = '';
-
-  // phones
-  const phones = [];
-  lines.forEach(line => {
-    const ms = line.match(/(?:\+|\b)[\d][\d\s\-().\/]{7,}\d/g) || [];
-    ms.forEach(m => {
-      m.split(/\s*[\/,;]\s*(?=\+?\(?\d)/).forEach(part => {
-        let dg = part.replace(/\D/g, '');
-        if (dg.length < 10 || dg.length > 13) return;
-        let score = 0, fmt;
-        const last10 = dg.slice(-10);
-        const mobile = /^[6-9]/.test(last10) && (dg.length === 10 || (dg.length === 12 && dg.startsWith('91')) || (dg.length === 11 && dg.startsWith('0')) || (dg.length === 13 && dg.startsWith('091')));
-        if (mobile){ score += 3; fmt = '+91 ' + last10.slice(0,5) + ' ' + last10.slice(5); }
-        else fmt = part.trim();
-        if (/\b(m|mob|mobile|cell|c|hp|whatsapp)\b\s*[:.]?/i.test(line)) score += 3;
-        if (/\b(fax|f)\b\s*[:.]/i.test(line)) score -= 6;
-        if (/\b(t|tel|ph|phone|off|office|landline)\b/i.test(line)) score -= 1;
-        if (!phones.some(p => p.d.slice(-10) === last10)) phones.push({ d: dg, fmt, score });
-      });
-    });
-  });
-  phones.sort((a, b) => b.score - a.score);
-  if (phones[0]) out.phone = phones[0].fmt;
-  if (phones.length > 1) extra.push('Other nos: ' + phones.slice(1).map(p => p.fmt).join(', '));
-
-  // classify lines
-  const info = lines.map((l, i) => {
-    const letters = l.replace(/[^A-Za-z]/g, '').length, digits = l.replace(/\D/g, '').length;
-    const isContact = /@|www\.|https?:|\.com\b|\.in\b/i.test(l) || digits >= 6;
-    return { l, i, letters, digits, isContact, addr: ADDR_RE.test(l) || /\b\d{6}\b/.test(l), comp: COMPANY_RE.test(l), desig: DESIG_RE.test(l) };
-  });
-
-  // company
-  let best = null;
-  info.forEach(o => {
-    if (o.isContact || o.letters < 3) return;
-    let s = 0;
-    if (o.comp) s += 3;
-    if (domBase && domBase.length >= 3 && (squash(o.l).includes(domBase.replace(/[^a-z]/g, '')) || domBase.replace(/[^a-z]/g,'').includes(squash(o.l).slice(0, 6)) && squash(o.l).length >= 4)) s += 4;
-    if (o.addr) s -= 4;
-    if (o.desig && !o.comp) s -= 3;
-    if (o.digits) s -= 2;
-    if (o.l.split(/\s+/).length > 7) s -= 2;
-    if (s > 0 && (!best || s > best.s)) best = { s, o };
-  });
-  if (best){ out.company = best.o.l.replace(/[,;:]+$/, ''); best.o.used = true; }
-  else if (domBase) out.company = titleCase(domBase.replace(/[-_]/g, ' '));
-
-  // designation
-  const dl = info.find(o => o.desig && !o.used && !o.isContact && !o.addr && !o.digits && o.l.split(/\s+/).length <= 9);
-  if (dl){ out.designation = dl.l.replace(/^[\s,\-–]+|[\s,\-–]+$/g, ''); dl.used = true; }
-
-  // name
-  const local = out.email ? out.email.split('@')[0].toLowerCase().replace(/[^a-z]/g, ' ') : '';
-  let nb = null;
-  info.forEach(o => {
-    if (o.used || o.isContact || o.addr || o.comp || o.digits) return;
-    const clean = o.l.replace(/^(mr|mrs|ms|dr|er|shri|smt)\.?\s+/i, '').replace(/[^A-Za-z.\s'-]/g, '').trim();
-    const words = clean.split(/\s+/).filter(Boolean);
-    if (words.length < 1 || words.length > 4 || clean.replace(/[^A-Za-z]/g, '').length < 4) return;
-    let s = 0;
-    if (words.length >= 2 && words.length <= 3) s += 2;
-    if (dl && Math.abs(o.i - dl.i) === 1) s += 3;
-    if (local && words.some(w => w.length >= 3 && local.includes(w.toLowerCase().replace(/[^a-z]/g, '')))) s += 4;
-    if (words.every(w => /^[A-Z][a-z'.-]+$/.test(w) || /^[A-Z]\.?$/.test(w))) s += 1;
-    if (o.desig) s -= 3;
-    if (o.i < 4) s += 1;
-    if (s > 0 && (!nb || s > nb.s)) nb = { s, name: clean };
-  });
-  if (nb) out.name = nb.name === nb.name.toUpperCase() ? titleCase(nb.name) : nb.name;
-
-  // city
-  for (const c of CITIES){ if (new RegExp('\\b' + c.replace(/ /g, '\\s*') + '\\b', 'i').test(text)){ out.city = c; break; } }
-
-  // industry hint
-  if (/pharma|biotech|lifescience|healthcare|laborator/i.test(text)) out.industry = 'Pharma';
-  else if (/data\s*cent(er|re)|colocation|hyperscale/i.test(text)) out.industry = 'Data Centre';
-  else if (/hvac|air\s*condition|aircon|cooling|bms|building automation|refrigeration/i.test(text)) out.industry = 'HVAC / BMS';
-
-  if (extra.length) out.notesExtra = extra.join(' · ');
-  return out;
+// ---------- Ask the AI (via your Google Sheet script) to read the card ----------
+async function aiExtract(photo){
+  const ctrl = new AbortController(); const to = setTimeout(() => ctrl.abort(), 45000);
+  try {
+    const res = await fetch(settings.scriptUrl, { method:'POST', signal: ctrl.signal,
+      body: JSON.stringify({ action:'extract', key: settings.syncKey, photoData: await blobToB64(photo) }) });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.error || 'AI could not read the card');
+    return d.fields || {};
+  } finally { clearTimeout(to); }
 }
 
 // ---------- Scan UI ----------
-const scan = { file: null, rot: 0, photo: null, text: '', thumbUrl: '' };
+const scan = { file: null, photo: null, extras: '', thumbUrl: '', aiDone: false, busy: false };
 $('#btnScan').addEventListener('click', () => $('#camInput').click());
 $('#btnGallery').addEventListener('click', () => $('#galInput').click());
 ['#camInput', '#galInput'].forEach(id => $(id).addEventListener('change', e => {
   const f = e.target.files && e.target.files[0]; e.target.value = '';
-  if (f){ scan.file = f; scan.rot = 0; runScan(); }
+  if (f){ clearScan(); scan.file = f; runScan(); }
 }));
-$('#btnRotate').addEventListener('click', () => { if (scan.file){ scan.rot = (scan.rot + 90) % 360; runScan(); } });
+$('#btnRetryAI').addEventListener('click', () => { if (scan.photo) readWithAI(); });
 $('#btnRemovePhoto').addEventListener('click', () => { clearScan(); toast('Photo removed — typed details kept'); });
 document.querySelectorAll('#leadForm input, #leadForm textarea').forEach(el => el.addEventListener('input', () => el.classList.remove('auto')));
 
 function clearScan(){
+  scanRun++;
   if (scan.thumbUrl) URL.revokeObjectURL(scan.thumbUrl);
-  Object.assign(scan, { file: null, rot: 0, photo: null, text: '', thumbUrl: '' });
+  Object.assign(scan, { file: null, photo: null, extras: '', thumbUrl: '', aiDone: false, busy: false });
   $('#scanRes').classList.remove('show'); $('#scanRaw').hidden = true;
   document.querySelectorAll('#leadForm .auto').forEach(el => el.classList.remove('auto'));
 }
 
 let scanRun = 0;
 async function runScan(){
-  const my = ++scanRun, bar = $('#scanBar i'), msg = $('#scanMsg');
-  $('#scanRes').classList.add('show'); $('#scanBar').style.display = ''; bar.style.width = '5%';
-  msg.textContent = 'Preparing photo…';
+  const my = ++scanRun;
+  $('#scanRes').classList.add('show'); $('#scanMsg').textContent = 'Preparing photo…';
+  $('#btnRetryAI').style.display = 'none'; $('#scanBar').style.display = ''; $('#scanBar i').style.width = '5%';
   try {
-    const { canvas, photo } = await prepImage(scan.file, scan.rot);
+    scan.photo = await prepPhoto(scan.file);
     if (my !== scanRun) return;
-    scan.photo = photo;
-    if (scan.thumbUrl) URL.revokeObjectURL(scan.thumbUrl);
-    scan.thumbUrl = URL.createObjectURL(photo); $('#scanThumb').src = scan.thumbUrl;
-    msg.textContent = localStorage.getItem('expo_ocr_ready') ? 'Reading card…' : 'Loading card reader (first time)…';
-    ocrProgress = m => {
-      if (my !== scanRun) return;
-      if (m.status === 'recognizing text'){ msg.textContent = 'Reading card…'; bar.style.width = (15 + m.progress * 85) + '%'; }
-      else if (/load/i.test(m.status)) bar.style.width = (5 + (m.progress || 0) * 10) + '%';
-    };
-    const w = await getOcr();
-    const { data } = await w.recognize(canvas);
+    scan.thumbUrl = URL.createObjectURL(scan.photo); $('#scanThumb').src = scan.thumbUrl;
+  } catch(err){ $('#scanMsg').textContent = '⚠ Could not open that photo — please retake it.'; $('#scanBar').style.display = 'none'; return; }
+  readWithAI();
+}
+
+async function readWithAI(){
+  const my = scanRun, msg = $('#scanMsg'), bar = $('#scanBar'), act = $('#btnRetryAI');
+  act.style.display = 'none';
+  if (!navigator.onLine || !settings.scriptUrl){
+    bar.style.display = 'none';
+    msg.innerHTML = '📶 <b>Card photo saved.</b> No internet right now — just tap <b>Save lead</b>. AI will fill the details into the Google Sheet when the phone syncs.' +
+      (settings.scriptUrl ? '' : '<br><span class="err">Add the Google Sheet link in Settings.</span>');
+    return;
+  }
+  scan.busy = true; bar.style.display = ''; bar.firstElementChild.style.width = '15%';
+  msg.innerHTML = '🤖 AI is reading the card…';
+  let pct = 15; const tick = setInterval(() => { pct = Math.min(92, pct + 6); bar.firstElementChild.style.width = pct + '%'; }, 500);
+  try {
+    const fx = await aiExtract(scan.photo);
     if (my !== scanRun) return;
-    scan.text = (data.text || '').trim();
-    $('#scanText').textContent = scan.text || '(no text found)'; $('#scanRaw').hidden = false;
-    $('#scanBar').style.display = 'none';
-    const n = fillFromCard(parseCard(scan.text));
-    const words = scan.text.split(/\s+/).filter(x => x.length > 2).length;
-    if (!n || (data.confidence < 45 && words < 8)) msg.innerHTML = '⚠ Couldn’t read much. Try <b>Rotate &amp; re-read</b>, or retake the photo flat, in good light, filling the frame.';
-    else msg.innerHTML = `✓ Filled <b>${n}</b> field${n === 1 ? '' : 's'}. <b>Check the yellow boxes</b>, fix anything, then Save.`;
+    scan.aiDone = true; scan.extras = fx.cardText || '';
+    if (scan.extras){ $('#scanText').textContent = scan.extras; $('#scanRaw').hidden = false; }
+    const n = fillFromCard(fx);
+    msg.innerHTML = n ? `✓ AI filled <b>${n}</b> field${n === 1 ? '' : 's'}. <b>Check the yellow boxes</b>, add interest, then Save.`
+                      : '⚠ AI found no contact details on this photo. Retake it, or type the details.';
   } catch(err){
     if (my !== scanRun) return;
-    $('#scanBar').style.display = 'none';
-    msg.innerHTML = (!navigator.onLine && !localStorage.getItem('expo_ocr_ready'))
-      ? '⚠ The card reader isn’t downloaded yet (needs internet once). The photo is kept with the lead — please type the details.'
-      : '⚠ Could not read the card. The photo is kept — please type the details.';
+    act.style.display = '';
+    msg.innerHTML = '📶 <b>Card photo saved.</b> AI couldn’t be reached just now (' + esc(err.name === 'AbortError' ? 'slow network' : err.message) +
+      '). Tap <b>Save lead</b> — AI will fill the details in the sheet during sync. Or tap Read again.';
+  } finally {
+    clearInterval(tick); if (my === scanRun){ scan.busy = false; bar.style.display = 'none'; }
   }
 }
 
@@ -730,15 +615,14 @@ function fillFromCard(p){
   const f = $('#leadForm'); let n = 0;
   document.querySelectorAll('#leadForm .auto').forEach(el => el.classList.remove('auto'));
   ['name','company','designation','phone','email','city'].forEach(k => {
-    if (p[k]){ f.elements[k].value = p[k]; f.elements[k].classList.add('auto'); n++; }
+    if (p[k] && !f.elements[k].value.trim()){ f.elements[k].value = p[k]; f.elements[k].classList.add('auto'); n++; }
   });
-  if (p.notesExtra){
-    const ta = f.elements.notes, cur = ta.value.replace(/\n?(Web|Other nos):.*$/gm, '').trim();
-    ta.value = (cur ? cur + '\n' : '') + p.notesExtra; ta.classList.add('auto');
-  }
   if (p.industry){
     const g = document.querySelector('.chips[data-group="industry"]');
-    if (!g.querySelector('.sel')){ [...g.children].forEach(c => c.classList.toggle('sel', c.textContent.trim() === p.industry)); g.classList.add('auto'); }
+    if (!g.querySelector('.sel')){
+      [...g.children].forEach(c => c.classList.toggle('sel', c.textContent.trim() === p.industry));
+      if (g.querySelector('.sel')) g.classList.add('auto');
+    }
   }
   return n;
 }
@@ -750,10 +634,7 @@ $('#btnInstall').addEventListener('click', async () => { if (!deferredPrompt) re
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(()=>{});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{});
 
-// Download the card reader in the background the first time the app is online, so scanning works offline later
-function warmOcr(){ if (!localStorage.getItem('expo_ocr_ready') && navigator.onLine) getOcr().catch(()=>{}); }
-if (navigator.serviceWorker && !navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener('controllerchange', () => setTimeout(warmOcr, 1500), { once:true });
-else setTimeout(warmOcr, 3000);
+try { localStorage.removeItem('expo_ocr_ready'); } catch {}
 
 renderHeader();
 if (!settings.event || !settings.scriptUrl) setTimeout(() => toast('Tip: fill in Settings before the show starts'), 600);
