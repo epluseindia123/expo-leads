@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b5d4b">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Expo Lead Capture</title>
+<style>
+  :root{
+    --brand:#0b5d4b; --brand-2:#0e7a62; --ink:#1b2420; --muted:#6a756f;
+    --bg:#f3f5f2; --card:#fff; --line:#dfe4df; --amber:#c97a00; --amber-bg:#fff4df;
+    --green:#1f8a4c; --green-bg:#e4f5ea; --red:#b3261e; --red-bg:#fdecea;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;background:var(--bg);color:var(--ink);
+    font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  header{position:sticky;top:0;z-index:5;background:var(--brand);color:#fff;
+    padding:calc(10px + env(safe-area-inset-top)) 16px 10px;display:flex;align-items:center;gap:10px}
+  header .title{flex:1;min-width:0}
+  header h1{font-size:18px;margin:0;font-weight:700}
+  header .ev{font-size:12px;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pill{font-size:12px;font-weight:600;padding:5px 10px;border-radius:999px;background:rgba(255,255,255,.18);white-space:nowrap}
+  .pill.off{background:#ffd9d6;color:var(--red)}
+  .pill.on{background:#d8f3e2;color:var(--green)}
+  .pill.sync{background:#fff1cf;color:var(--amber)}
+  .pend{font-size:12px;font-weight:700;background:var(--amber);color:#fff;border-radius:999px;padding:5px 9px;display:none}
+  main{padding:14px 14px 100px;max-width:640px;margin:0 auto}
+  .view{display:none}.view.active{display:block}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+  .card h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:0 0 10px}
+  label{display:block;font-size:14px;font-weight:600;margin:10px 0 4px}
+  label .req{color:var(--red)}
+  input,textarea,select{width:100%;font:inherit;padding:12px;border:1px solid #cfd6cf;border-radius:10px;background:#fff;color:var(--ink)}
+  input:focus,textarea:focus{outline:2px solid var(--brand-2);border-color:transparent}
+  textarea{min-height:84px;resize:vertical}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chip{border:1px solid #cfd6cf;background:#fff;border-radius:999px;padding:9px 14px;font:inherit;font-size:14px;color:var(--ink)}
+  .chip.sel{background:var(--brand);border-color:var(--brand);color:#fff}
+  .chip.hot.sel{background:#c0392b;border-color:#c0392b}
+  .chip.warm.sel{background:#d68910;border-color:#d68910}
+  .chip.cold.sel{background:#2e6da4;border-color:#2e6da4}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:12px;
+    padding:14px 16px;font:inherit;font-weight:700;background:var(--brand);color:#fff;width:100%}
+  .btn:active{transform:scale(.99)}
+  .btn.sec{background:#e6ece7;color:var(--brand)}
+  .btn.ghost{background:transparent;color:var(--brand);border:1px solid var(--brand)}
+  .btn.danger{background:var(--red-bg);color:var(--red)}
+  .btns{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .save-bar{position:sticky;bottom:76px;margin-top:6px}
+  .save-bar .btn{font-size:17px;padding:16px;box-shadow:0 6px 16px rgba(11,93,75,.25)}
+  nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);display:flex;
+    padding-bottom:env(safe-area-inset-bottom);z-index:6}
+  nav button{flex:1;border:0;background:none;padding:12px 4px 14px;font:inherit;font-size:13px;color:var(--muted);font-weight:600}
+  nav button .ic{display:block;font-size:20px;line-height:1.1}
+  nav button.active{color:var(--brand)}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+  .stat{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px;text-align:center}
+  .stat b{display:block;font-size:22px}
+  .stat span{font-size:12px;color:var(--muted)}
+  .lead{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:8px}
+  .lead .top{display:flex;gap:8px;align-items:flex-start}
+  .lead .who{flex:1;min-width:0}
+  .lead .nm{font-weight:700}
+  .lead .co{font-size:14px;color:var(--muted)}
+  .lead .meta{font-size:12px;color:var(--muted);margin-top:4px}
+  .badge{font-size:11px;font-weight:700;border-radius:999px;padding:3px 8px;white-space:nowrap}
+  .b-ok{background:var(--green-bg);color:var(--green)}
+  .b-pend{background:var(--amber-bg);color:var(--amber)}
+  .b-hot{background:#fbe3e0;color:#c0392b}.b-warm{background:#fdf0d9;color:#b9770e}.b-cold{background:#e1edf8;color:#2e6da4}
+  .lead .det{display:none;font-size:14px;margin-top:8px;border-top:1px dashed var(--line);padding-top:8px}
+  .lead.open .det{display:block}
+  .det div{margin:2px 0}.det b{color:var(--muted);font-weight:600}
+  .hint{font-size:13px;color:var(--muted);margin:6px 0 0}
+  .toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%) translateY(20px);background:#1b2420;color:#fff;
+    padding:12px 16px;border-radius:12px;font-size:15px;opacity:0;transition:.25s;z-index:20;max-width:90vw;text-align:center;pointer-events:none}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  .empty{text-align:center;color:var(--muted);padding:30px 10px}
+  .kv{font-size:14px;color:var(--muted)}
+  .kv b{color:var(--ink)}
+  .err{color:var(--red);font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <div class="title">
+    <h1>Expo Lead Capture</h1>
+    <div class="ev" id="hdrEvent">Set event name in Settings</div>
+  </div>
+  <span class="pend" id="hdrPend">0</span>
+  <span class="pill" id="hdrNet">…</span>
+</header>
+
+<main>
+  <!-- ============ NEW LEAD ============ -->
+  <section class="view active" id="view-new">
+    <form id="leadForm" autocomplete="off" novalidate>
+      <div class="card">
+        <h2>Contact</h2>
+        <label>Full name <span class="req">*</span></label>
+        <input name="name" autocapitalize="words" required>
+        <label>Company <span class="req">*</span></label>
+        <input name="company" autocapitalize="words" required>
+        <div class="row">
+          <div><label>Designation</label><input name="designation" autocapitalize="words"></div>
+          <div><label>City</label><input name="city" autocapitalize="words"></div>
+        </div>
+        <label>Mobile <span class="req">*</span></label>
+        <input name="phone" type="tel" inputmode="tel" placeholder="+91 …">
+        <label>Email</label>
+        <input name="email" type="email" inputmode="email" autocapitalize="off">
+        <p class="hint">Mobile or email — at least one is needed.</p>
+      </div>
+
+      <div class="card">
+        <h2>Interest</h2>
+        <label>Industry</label>
+        <div class="chips" data-group="industry" data-mode="single">
+          <button type="button" class="chip">Data Centre</button>
+          <button type="button" class="chip">HVAC / BMS</button>
+          <button type="button" class="chip">Pharma</button>
+          <button type="button" class="chip">Industrial</button>
+          <button type="button" class="chip">OEM</button>
+          <button type="button" class="chip">Other</button>
+        </div>
+        <label>Products of interest</label>
+        <div class="chips" data-group="products" data-mode="multi">
+          <button type="button" class="chip">Humidity &amp; Temp</button>
+          <button type="button" class="chip">CO₂ / Air Quality</button>
+          <button type="button" class="chip">Air Velocity / Flow</button>
+          <button type="button" class="chip">Dew Point</button>
+          <button type="button" class="chip">Moisture in Oil</button>
+          <button type="button" class="chip">Calibration</button>
+          <button type="button" class="chip">Other</button>
+        </div>
+        <label>Lead priority</label>
+        <div class="chips" data-group="priority" data-mode="single">
+          <button type="button" class="chip hot">Hot</button>
+          <button type="button" class="chip warm">Warm</button>
+          <button type="button" class="chip cold">Cold</button>
+        </div>
+        <label>Follow-up</label>
+        <div class="chips" data-group="followUp" data-mode="multi">
+          <button type="button" class="chip">Call back</button>
+          <button type="button" class="chip">Send quote</button>
+          <button type="button" class="chip">Send catalogue</button>
+          <button type="button" class="chip">Site visit</button>
+          <button type="button" class="chip">Demo</button>
+        </div>
+        <label>Requirement / notes</label>
+        <textarea name="notes" placeholder="Application, quantity, timeline, competitor in use…"></textarea>
+      </div>
+
+      <div class="save-bar"><button class="btn" type="submit">💾 Save lead</button></div>
+    </form>
+  </section>
+
+  <!-- ============ LEADS ============ -->
+  <section class="view" id="view-leads">
+    <div class="stats">
+      <div class="stat"><b id="stTotal">0</b><span>Total</span></div>
+      <div class="stat"><b id="stToday">0</b><span>Today</span></div>
+      <div class="stat"><b id="stPend">0</b><span>Not synced</span></div>
+    </div>
+    <div class="btns" style="margin-bottom:10px">
+      <button class="btn" id="btnSync">⟳ Sync now</button>
+      <button class="btn sec" id="btnCsv">⬇ Export CSV</button>
+    </div>
+    <p class="hint" id="syncInfo" style="margin:0 0 10px"></p>
+    <input id="search" type="search" placeholder="Search name, company, phone, city…" style="margin-bottom:10px">
+    <div id="list"></div>
+  </section>
+
+  <!-- ============ SETTINGS ============ -->
+  <section class="view" id="view-settings">
+    <div class="card">
+      <h2>This event</h2>
+      <label>Event / exhibition name</label>
+      <input id="setEvent" placeholder="e.g. Acrex 2027 – Hall 3">
+      <label>Captured by (your name)</label>
+      <input id="setBy" autocapitalize="words">
+      <p class="hint">These are stamped on every lead from this phone.</p>
+    </div>
+    <div class="card">
+      <h2>Google Sheet sync</h2>
+      <label>Apps Script web app URL</label>
+      <input id="setUrl" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="off">
+      <label>Sync key</label>
+      <input id="setKey" placeholder="Same key as in the script" autocapitalize="off">
+      <div class="btns" style="margin-top:12px">
+        <button class="btn" id="btnSaveSet">Save settings</button>
+        <button class="btn ghost" id="btnTest">Test connection</button>
+      </div>
+      <p class="hint" id="testOut"></p>
+    </div>
+    <div class="card">
+      <h2>Phone storage</h2>
+      <div class="kv" id="storeInfo"></div>
+      <div class="btns" style="margin-top:12px">
+        <button class="btn sec" id="btnInstall" style="display:none">📲 Install app</button>
+        <button class="btn danger" id="btnClear">Remove synced leads</button>
+      </div>
+      <p class="hint">Removing only deletes leads already safe in the Google Sheet. Unsynced leads are never removed.</p>
+    </div>
+  </section>
+</main>
+
+<nav>
+  <button data-view="new" class="active"><span class="ic">＋</span>New lead</button>
+  <button data-view="leads"><span class="ic">☰</span>Leads</button>
+  <button data-view="settings"><span class="ic">⚙</span>Settings</button>
+</nav>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+'use strict';
+const LS_LEADS = 'expo_leads_v1', LS_SET = 'expo_settings_v1';
+// Column order — must match FIELDS in Code.gs
+const FIELDS = [
+  ['id','Record ID'],['capturedAt','Captured At'],['event','Event'],['capturedBy','Captured By'],
+  ['name','Name'],['company','Company'],['designation','Designation'],['phone','Mobile'],['email','Email'],
+  ['city','City'],['industry','Industry'],['products','Products of Interest'],['priority','Priority'],
+  ['followUp','Follow-up'],['notes','Notes'],['device','Device ID']
+];
+const SYNC_EVERY_MS = 20000, BATCH = 50;
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = n => String(n).padStart(2,'0');
+const stamp = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+const today = () => stamp().slice(0,10);
+const uid = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,8);
+
+function readJSON(k, fb){ try { const v = JSON.parse(localStorage.getItem(k)); return v ?? fb; } catch { return fb; } }
+function writeJSON(k, v){
+  try { localStorage.setItem(k, JSON.stringify(v)); return true; }
+  catch(e){ toast('⚠ Phone storage full — export CSV and remove synced leads'); return false; }
+}
+
+let leads = readJSON(LS_LEADS, []);
+let settings = Object.assign({ scriptUrl:'', syncKey:'', event:'', capturedBy:'', device:'' }, readJSON(LS_SET, {}));
+if (!settings.device) { settings.device = 'D-' + Math.random().toString(36).slice(2,7).toUpperCase(); writeJSON(LS_SET, settings); }
+const saveLeads = () => writeJSON(LS_LEADS, leads);
+
+let syncing = false, lastSyncAt = localStorage.getItem('expo_last_sync') || '', lastError = '';
+
+// ---------- UI helpers ----------
+let tTimer;
+function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(tTimer); tTimer=setTimeout(()=>t.classList.remove('show'), 2600); }
+
+document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('active', x===b));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-'+b.dataset.view));
+  if (b.dataset.view === 'leads') renderList();
+  if (b.dataset.view === 'settings') renderSettings();
+  window.scrollTo(0,0);
+}));
+
+document.querySelectorAll('.chips').forEach(g => g.addEventListener('click', e => {
+  const c = e.target.closest('.chip'); if (!c) return;
+  if (g.dataset.mode === 'single') { const was = c.classList.contains('sel'); g.querySelectorAll('.chip').forEach(x=>x.classList.remove('sel')); if(!was) c.classList.add('sel'); }
+  else c.classList.toggle('sel');
+}));
+const chipVals = grp => [...document.querySelectorAll(`.chips[data-group="${grp}"] .chip.sel`)].map(c => c.textContent.trim());
+
+function renderHeader(){
+  const pend = leads.filter(l => !l.synced).length;
+  const p = $('#hdrPend'); p.textContent = pend + ' to sync'; p.style.display = pend ? 'inline-block' : 'none';
+  const n = $('#hdrNet');
+  if (syncing){ n.className='pill sync'; n.textContent='Syncing…'; }
+  else if (navigator.onLine){ n.className='pill on'; n.textContent='Online'; }
+  else { n.className='pill off'; n.textContent='Offline'; }
+  $('#hdrEvent').textContent = settings.event ? settings.event + (settings.capturedBy ? ' · ' + settings.capturedBy : '') : 'Set event name in Settings';
+}
+
+// ---------- Save lead ----------
+$('#leadForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const f = e.target, v = k => f.elements[k].value.trim();
+  const rec = {
+    id: uid(), capturedAt: stamp(), event: settings.event, capturedBy: settings.capturedBy,
+    name: v('name'), company: v('company'), designation: v('designation'), phone: v('phone'),
+    email: v('email'), city: v('city'), industry: chipVals('industry').join(''),
+    products: chipVals('products').join('; '), priority: chipVals('priority').join(''),
+    followUp: chipVals('followUp').join('; '), notes: v('notes'), device: settings.device, synced: false
+  };
+  if (!rec.name){ toast('Enter the name'); f.elements.name.focus(); return; }
+  if (!rec.company){ toast('Enter the company'); f.elements.company.focus(); return; }
+  if (!rec.phone && !rec.email){ toast('Enter mobile or email'); f.elements.phone.focus(); return; }
+  if (rec.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rec.email)){ toast('Email looks wrong'); f.elements.email.focus(); return; }
+  const digits = rec.phone.replace(/\D/g,'');
+  if (rec.phone && digits.length < 8){ toast('Mobile number looks too short'); f.elements.phone.focus(); return; }
+  const dup = leads.find(l => (digits && l.phone.replace(/\D/g,'').slice(-10) === digits.slice(-10)) ||
+                             (rec.email && l.email.toLowerCase() === rec.email.toLowerCase()));
+  if (dup && !confirm(`${dup.name} (${dup.company}) with this number/email was already saved at ${dup.capturedAt}.\n\nSave again anyway?`)) return;
+
+  leads.push(rec);
+  if (!saveLeads()){ leads.pop(); return; }
+  f.reset(); document.querySelectorAll('#leadForm .chip.sel').forEach(c=>c.classList.remove('sel'));
+  window.scrollTo({top:0, behavior:'smooth'});
+  toast(navigator.onLine && settings.scriptUrl ? '✓ Saved — syncing…' : '✓ Saved on phone — will sync when online');
+  renderHeader();
+  sync(false);
+});
+
+// ---------- Sync to Google Sheet ----------
+const toRow = l => { const o = {}; FIELDS.forEach(([k]) => o[k] = l[k] ?? ''); return o; };
+
+async function sync(manual){
+  const pending = leads.filter(l => !l.synced);
+  if (!pending.length){ if (manual) toast('Everything is already synced ✓'); return; }
+  if (!settings.scriptUrl){ if (manual) toast('Add the Google Sheet link in Settings first'); return; }
+  if (!navigator.onLine){ if (manual) toast('No internet — leads are safe, will sync later'); return; }
+  if (syncing) return;
+  syncing = true; renderHeader();
+  let done = 0;
+  try {
+    for (let i = 0; i < pending.length; i += BATCH){
+      const batch = pending.slice(i, i + BATCH);
+      const ctrl = new AbortController(); const to = setTimeout(() => ctrl.abort(), 30000);
+      // text/plain body = "simple" request, so no CORS preflight to Apps Script
+      const res = await fetch(settings.scriptUrl, { method:'POST', body: JSON.stringify({ key: settings.syncKey, records: batch.map(toRow) }), signal: ctrl.signal });
+      clearTimeout(to);
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || 'Sheet rejected the data');
+      const ok = new Set(data.synced || []);
+      leads.forEach(l => { if (ok.has(l.id)) { l.synced = true; l.syncedAt = stamp(); done++; } });
+      saveLeads();
+    }
+    lastSyncAt = stamp(); localStorage.setItem('expo_last_sync', lastSyncAt); lastError = '';
+    if (manual || done) toast(`✓ ${done} lead${done===1?'':'s'} synced to Google Sheet`);
+  } catch(err){
+    lastError = err.name === 'AbortError' ? 'Network too slow — will retry' : (err.message || String(err));
+    if (manual) toast('Sync failed: ' + lastError);
+  } finally {
+    syncing = false; renderHeader();
+    if ($('#view-leads').classList.contains('active')) renderList();
+  }
+}
+$('#btnSync').addEventListener('click', () => sync(true));
+window.addEventListener('online', () => { renderHeader(); toast('Back online — syncing'); sync(false); });
+window.addEventListener('offline', renderHeader);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(false); });
+setInterval(() => sync(false), SYNC_EVERY_MS);
+
+// ---------- Leads list ----------
+function renderList(){
+  const q = $('#search').value.trim().toLowerCase();
+  $('#stTotal').textContent = leads.length;
+  $('#stToday').textContent = leads.filter(l => l.capturedAt.startsWith(today())).length;
+  $('#stPend').textContent = leads.filter(l => !l.synced).length;
+  $('#syncInfo').innerHTML = (lastSyncAt ? 'Last sync: ' + esc(lastSyncAt) : 'Not synced yet') + (lastError ? ` · <span class="err">${esc(lastError)}</span>` : '');
+  const rows = leads.slice().reverse().filter(l => !q || [l.name,l.company,l.phone,l.email,l.city,l.notes].join(' ').toLowerCase().includes(q));
+  if (!rows.length){ $('#list').innerHTML = `<div class="empty">${leads.length ? 'No match' : 'No leads yet — capture your first one!'}</div>`; return; }
+  $('#list').innerHTML = rows.map(l => `
+    <div class="lead">
+      <div class="top">
+        <div class="who"><div class="nm">${esc(l.name)}</div><div class="co">${esc(l.company)}${l.city ? ' · ' + esc(l.city) : ''}</div></div>
+        ${l.priority ? `<span class="badge b-${l.priority.toLowerCase()}">${esc(l.priority)}</span>` : ''}
+        <span class="badge ${l.synced ? 'b-ok' : 'b-pend'}">${l.synced ? '✓ Synced' : '⏳ Pending'}</span>
+      </div>
+      <div class="meta">${esc(l.capturedAt)}${l.phone ? ' · ' + esc(l.phone) : ''}</div>
+      <div class="det">
+        ${l.designation ? `<div><b>Designation:</b> ${esc(l.designation)}</div>` : ''}
+        ${l.email ? `<div><b>Email:</b> ${esc(l.email)}</div>` : ''}
+        ${l.industry ? `<div><b>Industry:</b> ${esc(l.industry)}</div>` : ''}
+        ${l.products ? `<div><b>Products:</b> ${esc(l.products)}</div>` : ''}
+        ${l.followUp ? `<div><b>Follow-up:</b> ${esc(l.followUp)}</div>` : ''}
+        ${l.notes ? `<div><b>Notes:</b> ${esc(l.notes)}</div>` : ''}
+        <div><b>Event:</b> ${esc(l.event || '—')} · <b>By:</b> ${esc(l.capturedBy || '—')}</div>
+      </div>
+    </div>`).join('');
+}
+$('#search').addEventListener('input', renderList);
+$('#list').addEventListener('click', e => { const c = e.target.closest('.lead'); if (c) c.classList.toggle('open'); });
+
+// ---------- CSV export (works offline) ----------
+$('#btnCsv').addEventListener('click', () => {
+  if (!leads.length){ toast('No leads to export'); return; }
+  const cell = v => { const s = String(v ?? ''); return /[",\n\r]/.test(s) || /^[=+\-@]/.test(s) ? '"' + s.replace(/"/g,'""') + '"' : s; };
+  const csv = [FIELDS.map(f => f[1]), ...leads.map(l => FIELDS.map(([k]) => l[k]))]
+    .map(r => r.map(cell).join(',')).join('\r\n');
+  const blob = new Blob(['﻿' + csv], { type:'text/csv;charset=utf-8' });
+  const name = `leads_${(settings.event || 'expo').replace(/[^\w-]+/g,'_')}_${today()}.csv`;
+  const file = new File([blob], name, { type:'text/csv' });
+  if (navigator.canShare && navigator.canShare({ files:[file] })) {
+    navigator.share({ files:[file], title: name }).catch(() => download(blob, name));
+  } else download(blob, name);
+});
+function download(blob, name){
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+// ---------- Settings ----------
+function renderSettings(){
+  $('#setEvent').value = settings.event; $('#setBy').value = settings.capturedBy;
+  $('#setUrl').value = settings.scriptUrl; $('#setKey').value = settings.syncKey;
+  let kb = 0; try { kb = Math.round((localStorage.getItem(LS_LEADS) || '').length / 1024); } catch {}
+  const pend = leads.filter(l => !l.synced).length;
+  $('#storeInfo').innerHTML = `Leads on this phone: <b>${leads.length}</b> (${pend} not synced) · ${kb} KB used<br>Device ID: <b>${esc(settings.device)}</b>`;
+}
+$('#btnSaveSet').addEventListener('click', () => {
+  settings.event = $('#setEvent').value.trim(); settings.capturedBy = $('#setBy').value.trim();
+  settings.scriptUrl = $('#setUrl').value.trim(); settings.syncKey = $('#setKey').value.trim();
+  if (settings.scriptUrl && !/^https:\/\/script\.google(usercontent)?\.com\//.test(settings.scriptUrl)) toast('URL should start with https://script.google.com/');
+  else toast('Settings saved');
+  writeJSON(LS_SET, settings); renderHeader(); sync(false);
+});
+$('#btnTest').addEventListener('click', async () => {
+  const url = $('#setUrl').value.trim(), out = $('#testOut');
+  if (!url){ out.textContent = 'Paste the web app URL first.'; return; }
+  if (!navigator.onLine){ out.textContent = 'Phone is offline — test when you have internet.'; return; }
+  out.textContent = 'Testing…';
+  try {
+    const r = await fetch(url + (url.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent($('#setKey').value.trim()));
+    const d = await r.json();
+    out.innerHTML = d.ok ? `✅ Connected to sheet “${esc(d.sheet)}” (${d.rows} leads in it)` : `<span class="err">❌ ${esc(d.error)}</span>`;
+  } catch(e){ out.innerHTML = '<span class="err">❌ Could not reach the script. Check the URL and that access is set to “Anyone”.</span>'; }
+});
+$('#btnClear').addEventListener('click', () => {
+  const n = leads.filter(l => l.synced).length;
+  if (!n){ toast('No synced leads to remove'); return; }
+  if (!confirm(`Remove ${n} synced lead(s) from this phone?\nThey stay in the Google Sheet.`)) return;
+  leads = leads.filter(l => !l.synced); saveLeads(); renderSettings(); renderHeader(); toast(`Removed ${n} synced leads`);
+});
+
+// ---------- Install / offline ----------
+let deferredPrompt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt = e; $('#btnInstall').style.display = ''; });
+$('#btnInstall').addEventListener('click', async () => { if (!deferredPrompt) return; deferredPrompt.prompt(); await deferredPrompt.userChoice; deferredPrompt = null; $('#btnInstall').style.display='none'; });
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(()=>{});
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{});
+
+renderHeader();
+if (!settings.event || !settings.scriptUrl) setTimeout(() => toast('Tip: fill in Settings before the show starts'), 600);
+sync(false);
+})();
+</script>
+</body>
+</html>
